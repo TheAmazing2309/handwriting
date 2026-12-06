@@ -1,12 +1,3 @@
-Dataset/
-Checkpoints/
-Processed/
-Graphs/
-__pycache__/
-.vscode/
-venv/
-*.pyc
-*.pth
-*.npy
-*.log
-BatchMetrics.txt
+Dataset
+
+.vscode
