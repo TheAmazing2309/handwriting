@@ -1,3 +1,5 @@
 Dataset
-
 .vscode
+__pycache__
+
+*.npy

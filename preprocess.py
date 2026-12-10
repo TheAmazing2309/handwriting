@@ -1,18 +1,36 @@
+import os
+import re
 import xml.etree.ElementTree as ET
-import jax
-import jax.numpy as jnp
-from jaxtyping import jaxtyped, Float32, Array
+import numpy as np
+from jaxtyping import jaxtyped, Float32
 from beartype import beartype
 
-jax.config.update("jax_platforms", "cpu")
-
+# Paths for trainset and testset split specifications
 TRAINSET_PATHS = ["Dataset/testset_f.txt", "Dataset/testset_t.txt", "Dataset/trainset.txt"]
 TESTSET_PATHS = ["Dataset/testset_v.txt"]
-PAD_POINTS = 1342
+
+# Padding and typechecking constants
+PAD_POINTS = 1940                           # Max number of points in any feature sequence
 PAD_POINT = (999.0, 999.0, 999.0)
+PAD_LETTERS = 71                            # Max number of letters in any label sequence
+PAD_LETTER = 57
+NUM_CLASSES = PAD_LETTER + 1                # Number of unique letters
 
 @jaxtyped(typechecker=beartype)
-def read_xml(path : str) -> Float32[Array, f"{PAD_POINTS} 3"]:
+def read_xml(path : str) -> Float32[np.ndarray, f"{PAD_POINTS} 3"]:
+    """Return array of points read from the given xml file.
+
+    Args:
+        path: string with path to the xml file.
+
+    Returns:
+        Each point is a 3-long array, representing [dx, dy, penup].
+        dx - change in pixels in the x direction from the previous point.
+        dy - change in pixels in the y direction from the previous point.
+        penup - 0 if the 'pen' was not lifted after drawing the point, 1 if it was.
+        The array of points will be padded up to the length of PAD_POINTS with PAD_POINT
+    """
+
     tree = ET.parse(path)
     root = tree.getroot()
     prevx, prevy = 0, 0
@@ -29,61 +47,85 @@ def read_xml(path : str) -> Float32[Array, f"{PAD_POINTS} 3"]:
             prevx, prevy = x, y
 
     if (len(points) < PAD_POINTS):
-        points.extend([PAD_POINT for i in range(PAD_POINTS - len(points))])
+        points.extend([PAD_POINT for _ in range(PAD_POINTS - len(points))])
 
-    return jnp.array(points, dtype=jnp.float32)
+    return np.array(points, dtype=np.float32)
 
 @jaxtyped(typechecker=beartype)
-def read_xml_dir(paths : list[str]) -> Float32[Array, f"lines {PAD_POINTS} 3"]:
+def read_features_labels(paths : list[str]) -> tuple[Float32[np.ndarray, f"lines {PAD_POINTS} 3"],
+                                                     Float32[np.ndarray, f"lines {PAD_LETTERS} {NUM_CLASSES}"]]:
+    """Return tuple of array of feature data and array of label data.
+
+    Args:
+        paths - list of strings with paths to files containing names of xml files that correspond to each split.
+        In the Dataset with is in the different 'set' txt files.
+
+    Returns:
+        Feature data is an array with a padded sequence of points for each 'line' (feature).
+        Label data is an array with a padded sequence of one-hot encoded letters that correspond to the feature at the
+        same index in the feature data.
+    """
+
     base_path = "Dataset/Strokes/lineStrokes/"
+    letter_nums = {}
+
     lines = []
+    labels = {}
+    labels_list = []
+
+    with open("Dataset/letters") as letters_f:
+        for i, line in enumerate(letters_f):
+            letter_nums[line.strip()] = i
+
+    with open("Dataset/labels.mlf") as labels_f:
+        current_key = None
+        for line in labels_f:
+            line = line.strip()
+            if line.startswith("#!MLF!#"):
+                continue
+            if "/" in line:
+                current_key = line.split("/")[-1].split(".")[0]
+                labels[current_key] = []
+            elif line != "." and line != "":
+                labels[current_key].append(letter_nums[line])
+
+    for label in labels.values():
+        label.extend([PAD_LETTER] * (PAD_LETTERS - len(label)))
 
     for set_dir in paths:
+
         with open(set_dir) as set_f:
             for xml_dir in set_f:
-                xml_dir_split = xml_dir.strip().split("-")
-                full_dir_path = base_path + xml_dir_split[0] + "/" + xml_dir.strip() + "/"
+                name = xml_dir.strip()
+                if not name:
+                    continue
+                
+                full_dir_path = f"{base_path}{name.split('-')[0]}/{re.sub(r'[a-z]$', '', name)}/"
 
                 i = 1
                 while True:
-                    try:
-                        full_path = full_dir_path + xml_dir.strip() + "-" + ("0" if i < 10 else "") + str(i) + ".xml"
-                        print(full_path)
-                        lines.append(read_xml(full_path))
-                    except Exception as e:
-                        print(f"{e}\n{full_path}")
+                    line_name = f"{name}-{i:02d}"
+                    full_path = f"{full_dir_path}{line_name}.xml"
+                    if not os.path.exists(full_path):
                         break
-                    i+=1
+                    lines.append(read_xml(full_path))
+                    labels_list.append(labels[line_name])
+                    i += 1
 
-    return jnp.stack(lines)
+    one_hot = np.eye(NUM_CLASSES, dtype=np.float32)
+    return np.stack(lines), one_hot[np.array(labels_list)]
+
+def save_features_labels():
+    """Save output of read_features_labels if no save already exists."""
+
+    if not os.path.exists("train_features.npy") or not os.path.exists("train_labels.npy"):
+        train_features, train_labels = read_features_labels(TRAINSET_PATHS)
+        np.save("train_features.npy", train_features)
+        np.save("train_labels.npy", train_labels)
+    if not os.path.exists("test_features.npy") or not os.path.exists("test_labels.npy"):
+        test_features, test_labels = read_features_labels(TESTSET_PATHS)
+        np.save("test_features.npy", test_features)
+        np.save("test_labels.npy", test_labels)
 
 if __name__ == "__main__":
-    i = 0
-    # with open("Dataset/testset_f.txt") as f:
-    #     print("f")
-    #     for line in f:
-    #         i+=1
-    # print(i)
-    # i = 0
-    # with open("Dataset/testset_t.txt") as f:
-    #     print("t")
-    #     for line in f:
-    #         i+=1
-    # print(i)
-    # i = 0
-    # with open("Dataset/testset_v.txt") as f: # TO BE USED FOR TESTING/VALIDATION
-    #     print("v")
-    #     for line in f:
-    #         i+=1
-    # print(i)
-    # i = 0
-    # with open("Dataset/trainset.txt") as f:
-    #     print("train")
-    #     for line in f:
-    #         i+=1
-    # print(i)
-    
-    print(read_xml_dir(TRAINSET_PATHS))
-    print(read_xml_dir(TESTSET_PATHS))
-    #print(f"FDFDFFDD {mp_test}")
-    #print(read_xml("Dataset/Strokes/lineStrokes/a02/a02-000/a02-000-00.xml"))
+    save_features_labels()
