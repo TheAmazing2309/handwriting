@@ -2,6 +2,7 @@ import os
 import re
 import xml.etree.ElementTree as ET
 import numpy as np
+from typing import Literal
 from jaxtyping import jaxtyped, Float32
 from beartype import beartype
 
@@ -127,5 +128,28 @@ def save_features_labels():
         np.save("test_features.npy", test_features)
         np.save("test_labels.npy", test_labels)
 
+@jaxtyped(typechecker=beartype)
+def load_features_labels(t : Literal["train", "test"]) -> tuple[Float32[np.ndarray, f"lines {PAD_POINTS} 3"],
+                                           Float32[np.ndarray, f"lines {PAD_LETTERS} {NUM_CLASSES}"]] | None:
+    """Load train or test feature and label arrays from save.
+
+    Args:
+        t - either "train" or "test", corresponding to the arrays to be loaded
+    
+    Returns:
+        tuple of arrays of feature and label data; if save not found, returns None instead.
+    """
+
+    if t.lower() == "train" and os.path.exists("train_features.npy") and os.path.exists("train_labels.npy"):
+        return np.load("train_features.npy"), np.load("train_labels.npy")
+    elif t.lower() == "test" and os.path.exists("test_features.npy") and os.path.exists("test_labels.npy"):
+        return np.load("test_features.npy"), np.load("test_labels.npy")
+    
+    return None
+
+
 if __name__ == "__main__":
     save_features_labels()
+
+    tf, tl = load_features_labels("train")
+    vf, fl = load_features_labels("test")
