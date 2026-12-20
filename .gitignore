@@ -5,4 +5,5 @@ Docs
 
 
 *.npy
+*.pdf
 test.py
